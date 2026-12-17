@@ -609,6 +609,9 @@ const textureCache = new Map();
 const texturePromises = new Map();
 
 const MAX_CACHED_PANORAMAS = 3;
+const circularTextureCache = new Map();
+const MAX_CACHED_CIRCULAR_TEXTURES = 12;
+const activeCircularTextures = new Set();
 
 let currentPanoramaPath = null;
 
@@ -758,6 +761,7 @@ async function loadScene(sceneName) {
   closeVRHotspot();
 
   arrowGroup.clear();
+  disposeActiveCircularTextures();
   hotspotGroup.clear();
 
   hotspotInfo.style.display = 'none';
@@ -1246,7 +1250,32 @@ nextImage.addEventListener('click', () => {
 });
 
 
+function disposeActiveCircularTextures() {
+  for (const texture of activeCircularTextures) {
+    texture.dispose();
+
+    for (const [path, cachedTexture] of circularTextureCache) {
+      if (cachedTexture === texture) {
+        circularTextureCache.delete(path);
+        break;
+      }
+    }
+  }
+
+  activeCircularTextures.clear();
+  hotspotGroup.clear();
+}
+
+
 function makeCircularTexture(imagePath) {
+  if (circularTextureCache.has(imagePath)) {
+    const cachedTexture = circularTextureCache.get(imagePath);
+    circularTextureCache.delete(imagePath);
+    circularTextureCache.set(imagePath, cachedTexture);
+    activeCircularTextures.add(cachedTexture);
+    return cachedTexture;
+  }
+
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
@@ -1300,12 +1329,27 @@ function makeCircularTexture(imagePath) {
 
   image.src = imagePath;
 
+  circularTextureCache.set(imagePath, texture);
+  activeCircularTextures.add(texture);
+
+  while (circularTextureCache.size > MAX_CACHED_CIRCULAR_TEXTURES) {
+    const inactiveEntry = [...circularTextureCache.entries()].find(
+      ([, cachedTexture]) => !activeCircularTextures.has(cachedTexture)
+    );
+
+    if (!inactiveEntry) break;
+
+    const [oldestPath, oldestTexture] = inactiveEntry;
+    oldestTexture?.dispose();
+    circularTextureCache.delete(oldestPath);
+  }
+
   return texture;
 }
 
 // Function to create hotspots for the current scene
 function createHotspots(sceneName) {
-  hotspotGroup.clear();
+  disposeActiveCircularTextures();
 
   const hotspots = farmHotspots[sceneName] || [];
 
